@@ -57,8 +57,18 @@ def _event_out(e: ClaimEvent) -> dict:
 def customer_safe_events(claim: Claim) -> list[dict]:
     """Events the customer may see. Internal ops notes are excluded here —
     enforced by construction, not by the frontend."""
-    # Customer sees CREATED and STATUS_CHANGED, but never ops NOTE_ADDED.
-    return [_event_out(e) for e in claim.events if e.event_type != "NOTE_ADDED"]
+    # NOTE_ADDED (ops internal notes) are excluded entirely. For every other
+    # event type, the note field is stripped unless the event was authored by
+    # the customer — ops remarks on STATUS_CHANGED etc. must never leak.
+    out = []
+    for e in claim.events:
+        if e.event_type == "NOTE_ADDED":
+            continue
+        d = _event_out(e)
+        if e.actor != "customer":
+            d["note"] = None
+        out.append(d)
+    return out
 
 
 def claim_row(claim: Claim) -> dict:

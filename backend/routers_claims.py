@@ -1,6 +1,7 @@
-"""M2 read APIs + M3 claim creation."""
+"""M2 read APIs + M3 claim creation + M4 status updates & internal notes."""
 import json
 import re
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_
@@ -9,11 +10,41 @@ from sqlalchemy.orm import Session, joinedload
 import models
 import serializers
 from database import get_db
-from schemas import ClaimCreateIn, PolicyVerifyRequest
+from schemas import ClaimCreateIn, ClaimStatusUpdateIn, NoteCreateIn, PolicyVerifyRequest
 
 router = APIRouter(prefix="/api")
 
 ALLOWED_CLAIM_TYPES = {"accident", "theft", "flood", "glass"}
+# Official status vocabulary (Part B) — the ONLY valid claim statuses.
+OFFICIAL_STATUSES = {
+    "DOCS_PENDING", "MANUAL_REVIEW", "SENIOR_REVIEW", "CUSTOMER_CONFIRMATION_PENDING",
+    "FAST_TRACK_APPROVED", "APPROVED", "SETTLED", "REJECTED", "REJECT_RECOMMENDED",
+    "AUTO_CLOSED",
+}
+
+
+def _now() -> str:
+    """Naive IST timestamp string (no timezone suffix), matching the kit data."""
+    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _get_claim_or_404(db: Session, claim_id: str) -> models.Claim:
+    """Load a claim with everything the detail serializers need; 404 if absent."""
+    claim = (
+        db.query(models.Claim)
+        .options(
+            joinedload(models.Claim.policy),
+            joinedload(models.Claim.garage),
+            joinedload(models.Claim.estimate_items),
+            joinedload(models.Claim.events),
+            joinedload(models.Claim.photos),
+        )
+        .filter_by(claim_id=claim_id.strip().upper())
+        .first()
+    )
+    if claim is None:
+        raise HTTPException(status_code=404, detail=f"Claim '{claim_id}' not found.")
+    return claim
 
 
 def _next_claim_id(db: Session) -> str:
@@ -212,3 +243,71 @@ def get_claim(claim_id: str, view: str = Query("ops", pattern="^(ops|customer)$"
     if view == "customer":
         return serializers.claim_detail_customer(claim)
     return serializers.claim_detail_ops(claim)
+
+
+@router.patch("/claims/{claim_id}/status")
+def update_claim_status(claim_id: str, body: ClaimStatusUpdateIn, db: Session = Depends(get_db)):
+    """Ops moves a claim to a new status (M4).
+
+    - status must be in the official vocabulary, else 422 with the allowed list.
+    - unknown claim -> 404.
+    - On success: claim.status + claim.status_updated_at = now, and a
+      STATUS_CHANGED audit event (actor=ops, from->to, optional note).
+    - approved_amount_inr, when supplied, is stored on the claim.
+    - Returns the full ops-view claim detail (includes audit_trail).
+    """
+    new_status = body.status.strip().upper()
+    if new_status not in OFFICIAL_STATUSES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unknown status '{body.status}'. Allowed statuses: {', '.join(sorted(OFFICIAL_STATUSES))}.",
+        )
+
+    claim = _get_claim_or_404(db, claim_id)
+    old_status = claim.status
+    now = _now()
+
+    claim.status = new_status
+    claim.status_updated_at = now
+    if body.approved_amount_inr is not None:
+        claim.approved_amount_inr = body.approved_amount_inr
+    claim.events.append(models.ClaimEvent(
+        event_type="STATUS_CHANGED",
+        actor="ops",
+        from_status=old_status,
+        to_status=new_status,
+        note=body.note.strip() if body.note and body.note.strip() else None,
+        created_at=now,
+    ))
+    db.commit()
+    db.refresh(claim)
+    return serializers.claim_detail_ops(claim)
+
+
+@router.post("/claims/{claim_id}/notes")
+def add_claim_note(claim_id: str, body: NoteCreateIn, db: Session = Depends(get_db)):
+    """Ops adds an internal note (M4).
+
+    Blank/whitespace-only notes -> 422; unknown claim -> 404. Appends a
+    NOTE_ADDED event (actor=ops). Returns the created event object
+    (id, event_type, actor, from_status, to_status, note, created_at).
+    The note is internal: it appears ONLY in ops audit_trail, never in the
+    customer timeline (customer_safe_events excludes NOTE_ADDED by design).
+    """
+    note = body.note.strip()
+    if not note:
+        raise HTTPException(status_code=422, detail="Note must not be empty.")
+
+    claim = _get_claim_or_404(db, claim_id)
+    event = models.ClaimEvent(
+        event_type="NOTE_ADDED",
+        actor="ops",
+        from_status=None,
+        to_status=None,
+        note=note,
+        created_at=_now(),
+    )
+    claim.events.append(event)
+    db.commit()
+    db.refresh(event)
+    return serializers._event_out(event)

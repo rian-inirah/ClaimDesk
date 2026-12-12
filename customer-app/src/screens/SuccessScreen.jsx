@@ -4,6 +4,7 @@ import Button from "../components/Button";
 import StatusPill from "../components/StatusPill";
 import { inr } from "../lib/format";
 import { statusInfo } from "../lib/status";
+import { CheckCircleIcon } from "../components/Icons";
 
 export default function SuccessScreen({ result, estimateTotal }) {
   const [copied, setCopied] = useState(false);
@@ -22,62 +23,71 @@ export default function SuccessScreen({ result, estimateTotal }) {
 
   return (
     <div>
-      <Card>
-        <h1 style={{ fontSize: 20 }}>We've received your claim</h1>
-        <p style={{ color: "var(--clr-text-2)", marginTop: 0 }}>
-          Keep this claim ID safe — you'll use it to track your claim.
-        </p>
-        <div>
+      <Card className="success-card">
+        <div className="success-hero">
+          <span className="success-icon" aria-hidden="true">
+            <CheckCircleIcon size={30} />
+          </span>
+          <h1 className="success-title">We've received your claim</h1>
+          <p className="success-sub">
+            Keep this claim ID safe — you'll use it to track your claim and in any conversation with us.
+          </p>
+        </div>
+
+        <div className="success-id-row">
           <span className="success-id mono">{result.claim_id}</span>
-          <Button variant="secondary" className="copy-btn" onClick={copyId}>
-            {copied ? "Copied ✓" : "Copy"}
+          <Button variant="secondary" onClick={copyId}>
+            {copied ? "Copied ✓" : "Copy ID"}
           </Button>
         </div>
-        <div style={{ marginTop: "var(--space-3)" }}>
+        <div className="success-pill-row">
           <StatusPill status={result.status} />
         </div>
 
         {missing.length > 0 ? (
-          <div className="warn-banner" style={{ marginTop: "var(--space-4)" }}>
+          <div className="warn-banner">
             <span className="warn-title">We still need from you</span>
             {missing.join(", ")} — send these to us and we'll start the review.
           </div>
         ) : null}
 
         {result.estimated_payable_inr != null && result.estimated_payable_inr > 0 ? (
-          <div style={{ marginTop: "var(--space-4)" }}>
-            <table className="fact-list">
-              <tbody>
-                {estimateTotal > 0 ? (
-                  <tr>
-                    <th scope="row">Estimate you gave</th>
-                    <td>{inr(estimateTotal)}</td>
-                  </tr>
-                ) : null}
+          <table className="fact-list success-facts">
+            <tbody>
+              {estimateTotal > 0 ? (
                 <tr>
-                  <th scope="row">Estimated payable</th>
-                  <td>
-                    <strong>{inr(result.estimated_payable_inr)}</strong>{" "}
-                    <span style={{ color: "var(--clr-text-2)", fontWeight: 400 }}>(before depreciation)</span>
-                  </td>
+                  <th scope="row">Estimate you gave</th>
+                  <td>{inr(estimateTotal)}</td>
                 </tr>
-              </tbody>
-            </table>
-          </div>
+              ) : null}
+              <tr>
+                <th scope="row">Estimated payable</th>
+                <td>
+                  <strong>{inr(result.estimated_payable_inr)}</strong>{" "}
+                  <span className="fact-dim">(before depreciation)</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         ) : null}
       </Card>
 
       <Card title="What happens next">
-        <ul className="next-steps">
+        <ol className="next-steps">
           {statusInfo(result.status).next ? <li>{statusInfo(result.status).next}</li> : null}
           <li>Our team reviews your claim — you can check progress anytime under "Track a claim".</li>
           <li>We'll update you here the moment anything changes. No need to call.</li>
-        </ul>
+        </ol>
       </Card>
 
-      <a className="btn btn-primary btn-block" href={`#/track/${result.claim_id}`}>
-        Track this claim
-      </a>
+      <div className="success-actions">
+        <a className="btn btn-primary btn-block" href={`#/track/${result.claim_id}`}>
+          Track this claim
+        </a>
+        <a className="btn btn-secondary btn-block" href="#/">
+          Back to home
+        </a>
+      </div>
     </div>
   );
 }

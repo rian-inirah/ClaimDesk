@@ -6,10 +6,18 @@ import { docLabel } from "../lib/docs";
 import Card from "../components/Card";
 import Field from "../components/Field";
 import Button from "../components/Button";
-import Loading from "../components/Loading";
 import EmptyState from "../components/EmptyState";
 import StatusPill from "../components/StatusPill";
 import Timeline from "../components/Timeline";
+import { SearchIcon, WarnIcon, UploadIcon, ClockIcon } from "../components/Icons";
+
+const STAGE_LINES = {
+  filed: "We've received your claim and sent you a confirmation.",
+  documents: "Send us anything listed under “What we need from you”.",
+  review: "Our team checks the details, documents and estimate.",
+  decision: "We confirm the payable amount and contact you.",
+  settled: "Payment is made or the repair is approved. Done.",
+};
 
 export default function TrackClaim({ initialId = "" }) {
   const [input, setInput] = useState(initialId);
@@ -75,12 +83,16 @@ export default function TrackClaim({ initialId = "" }) {
             />
           </Field>
           <Button variant="primary" block type="submit" disabled={!input.trim() || loading}>
-            {loading ? "Looking it up…" : "Find my claim"}
+            {loading ? "Looking it up…" : (
+              <>
+                <SearchIcon size={16} /> Find my claim
+              </>
+            )}
           </Button>
         </form>
       </Card>
 
-      {loading ? <Loading label="Finding your claim…" /> : null}
+      {loading ? <DetailSkeleton /> : null}
 
       {!loading && error ? (
         <Card>
@@ -98,29 +110,73 @@ export default function TrackClaim({ initialId = "" }) {
   );
 }
 
+function DetailSkeleton() {
+  return (
+    <div aria-hidden="true" role="presentation">
+      <div className="skeleton-card">
+        <div className="shimmer skeleton-line skeleton-line-lg" />
+        <div className="shimmer skeleton-line skeleton-line-md" />
+        <div className="shimmer skeleton-line skeleton-line-sm" />
+      </div>
+      <div className="skeleton-card">
+        <div className="shimmer skeleton-line skeleton-line-md" />
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="skeleton-timeline-row">
+            <div className="shimmer skeleton-dot" />
+            <div className="shimmer skeleton-line skeleton-line-sm skeleton-line-flex" />
+          </div>
+        ))}
+      </div>
+      <div className="skeleton-card">
+        <div className="shimmer skeleton-line skeleton-line-md" />
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="skeleton-facts-row">
+            <div className="shimmer skeleton-line skeleton-line-sm skeleton-w30" />
+            <div className="shimmer skeleton-line skeleton-line-sm skeleton-line-flex" />
+          </div>
+        ))}
+      </div>
+      <span className="visually-hidden" role="status">Finding your claim…</span>
+    </div>
+  );
+}
+
 function ClaimDetail({ claim }) {
   const info = statusInfo(claim.status);
-  const stages = journeyStages(claim);
+  const stages = journeyStages(claim).map((s) => ({ ...s, line: STAGE_LINES[s.key] }));
   const missing = claim.missing_documents || [];
   const hasEstimate = (claim.estimate || []).length > 0;
 
   return (
     <div>
-      <Card>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "var(--space-3)", flexWrap: "wrap" }}>
-          <h1 style={{ fontSize: 20 }} className="mono">
-            {claim.claim_id}
-          </h1>
+      <Card className="track-header-card">
+        <div className="track-header-top">
+          <h1 className="track-claim-id mono">{claim.claim_id}</h1>
           <StatusPill status={claim.status} />
         </div>
-        <h2 style={{ fontSize: 17 }}>{info.headline}</h2>
-        <p style={{ color: "var(--clr-text-2)", margin: 0 }}>{info.next}</p>
+        <h2 className="track-headline">{info.headline}</h2>
+        <p className="track-next">{info.next}</p>
       </Card>
 
       {missing.length > 0 ? (
-        <div className="warn-banner">
-          <span className="warn-title">What we need from you</span>
-          Please send us: {missing.map(docLabel).join(", ")}.
+        <div className="action-card" role="region" aria-label="What we need from you">
+          <div className="action-card-head">
+            <span className="action-card-icon" aria-hidden="true">
+              <UploadIcon size={20} />
+            </span>
+            <div>
+              <h2 className="action-card-title">What we need from you</h2>
+              <p className="action-card-sub">Send us these documents and we'll start the review right away.</p>
+            </div>
+          </div>
+          <ul className="missing-doc-list">
+            {missing.map((d) => (
+              <li key={d}>
+                <WarnIcon size={14} className="missing-doc-icon" />
+                {docLabel(d)}
+              </li>
+            ))}
+          </ul>
         </div>
       ) : null}
 
@@ -171,15 +227,15 @@ function ClaimDetail({ claim }) {
                 <td className="num">{inr(claim.estimate_total_inr)}</td>
               </tr>
               <tr>
-                <td colSpan={2}>Estimated payable <span style={{ fontWeight: 400, color: "var(--clr-text-2)" }}>(before depreciation)</span></td>
+                <td colSpan={2}>Estimated payable <span className="fact-dim">(before depreciation)</span></td>
                 <td className="num">{inr(claim.estimated_payable_inr)}</td>
               </tr>
             </tfoot>
           </table>
           <p className="payable-note">
-            {claim.approved_amount_inr != null
-              ? `Approved amount: ${inr(claim.approved_amount_inr)}`
-              : "The final payable amount is confirmed after review."}
+            <ClockIcon size={13} /> The final payable amount is confirmed after review — depreciation may apply to
+            some parts.
+            {claim.approved_amount_inr != null ? ` Approved amount: ${inr(claim.approved_amount_inr)}.` : ""}
           </p>
         </Card>
       ) : null}

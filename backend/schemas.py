@@ -148,3 +148,21 @@ class ClaimDetailOps(ClaimDetailCustomer):
 class CustomerSafeEventOut(ClaimEventOut):
     """Event as the customer sees it."""
     pass
+
+
+class ClaimStatusUpdateIn(BaseModel):
+    """Body of PATCH /api/claims/{id}/status (M4).
+
+    `status` is validated against the official vocabulary in the endpoint
+    (so the 422 message lists the allowed values). `note` is an optional
+    remark attached to the STATUS_CHANGED audit event. `approved_amount_inr`
+    is optional — ops sets it when approving/rejecting.
+    """
+    status: str = Field(min_length=1, max_length=40)
+    note: str | None = Field(None, max_length=2000)
+    approved_amount_inr: int | None = Field(None, ge=0)
+
+
+class NoteCreateIn(BaseModel):
+    """Body of POST /api/claims/{id}/notes — an internal ops note."""
+    note: str = Field(min_length=1, max_length=2000)
