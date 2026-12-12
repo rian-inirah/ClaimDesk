@@ -12,6 +12,38 @@ class PolicyVerifyRequest(BaseModel):
     reg_no: str = Field(min_length=1, max_length=20)
 
 
+class DeclarationIn(BaseModel):
+    driver_had_valid_licence: bool = True
+    alcohol_involved: bool = False
+    commercial_use: bool = False
+    cause: str = Field(default="collision", max_length=40)
+
+
+class EstimateItemIn(BaseModel):
+    item: str = Field(min_length=1, max_length=120)
+    part_type: str = Field(min_length=1, max_length=20)
+    amount_inr: int = Field(ge=0)
+
+
+class ClaimCreateIn(BaseModel):
+    """Body of POST /api/claims — same shape as practice_claims.json entries.
+
+    claim_id is optional: judges' checker supplies it, the customer app does not.
+    declarations default to clean (licence=yes, no alcohol, private use) so a
+    caller may omit them; the fields only matter for Level 2 triage.
+    """
+    claim_id: str | None = Field(None, min_length=3, max_length=20, pattern=r"^[A-Za-z0-9\-]+$")
+    policy_no: str = Field(min_length=1, max_length=20)
+    claim_type: str = Field(min_length=1, max_length=20)
+    incident_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    reported_at: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
+    garage_id: str = Field(min_length=1, max_length=10)
+    description: str = Field(min_length=1, max_length=2000)
+    declarations: DeclarationIn = DeclarationIn()
+    documents_submitted: list[str] = Field(default_factory=list)
+    estimate: list[EstimateItemIn] = Field(default_factory=list)
+
+
 class PolicyCard(BaseModel):
     """What the customer sees after verifying their policy."""
     policy_no: str

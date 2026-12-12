@@ -1,5 +1,6 @@
-"""M2 read APIs: policy verify, garages, claims queue + detail."""
+"""M2 read APIs + M3 claim creation."""
 import json
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_
@@ -8,9 +9,20 @@ from sqlalchemy.orm import Session, joinedload
 import models
 import serializers
 from database import get_db
-from schemas import PolicyVerifyRequest
+from schemas import ClaimCreateIn, PolicyVerifyRequest
 
 router = APIRouter(prefix="/api")
+
+ALLOWED_CLAIM_TYPES = {"accident", "theft", "flood", "glass"}
+
+
+def _next_claim_id(db: Session) -> str:
+    """Next free CL-01xx derived from existing rows (no counter table — the
+    checker may insert IDs like PC-1 alongside the seeds)."""
+    rows = db.query(models.Claim.claim_id).all()
+    nums = [int(m.group(1)) for (cid,) in rows if (m := re.fullmatch(r"CL-(\d+)", cid))]
+    n = (max(nums) + 1) if nums else 101
+    return f"CL-{n:04d}"
 
 
 @router.post("/policies/verify")
@@ -48,6 +60,106 @@ def list_garages(db: Session = Depends(get_db)):
         {"garage_id": g.garage_id, "name": g.name, "city": g.city, "network": g.network}
         for g in garages
     ]
+
+
+@router.post("/claims")
+def create_claim(body: ClaimCreateIn, db: Session = Depends(get_db)):
+    """File a claim — official API-contract shape.
+
+    Caller-supplied claim_id is used verbatim (must not already exist);
+    otherwise the next CL-01xx is generated. Level 1 outcome: B1 document
+    check only — DOCS_PENDING with the exact missing list, else MANUAL_REVIEW.
+    """
+    claim_type = body.claim_type.strip().lower()
+    if claim_type not in ALLOWED_CLAIM_TYPES:
+        raise HTTPException(status_code=422, detail=f"Unknown claim type '{body.claim_type}'. Allowed: accident, theft, flood, glass.")
+
+    policy = db.query(models.Policy).filter_by(policy_no=body.policy_no.strip().upper()).first()
+    if policy is None:
+        raise HTTPException(status_code=404, detail="We couldn't find a policy with that number. Please check and try again.")
+    garage = db.query(models.Garage).filter_by(garage_id=body.garage_id.strip().upper()).first()
+    if garage is None:
+        raise HTTPException(status_code=422, detail=f"Unknown garage '{body.garage_id}'. Choose a garage from the list.")
+
+    from datetime import datetime as _dt
+    try:
+        _dt.strptime(body.incident_date, "%Y-%m-%d")
+        _dt.strptime(body.reported_at, "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Incident date must be YYYY-MM-DD and reported_at YYYY-MM-DDTHH:MM:SS.")
+
+    # Claim ID: caller-supplied verbatim, else generated.
+    if body.claim_id:
+        claim_id = body.claim_id.strip().upper()
+        if db.get(models.Claim, claim_id) is not None:
+            raise HTTPException(status_code=409, detail=f"Claim {claim_id} already exists.")
+    else:
+        claim_id = _next_claim_id(db)
+
+    docs = sorted({d.strip().upper() for d in body.documents_submitted if d.strip()})
+    missing = [d for d in serializers.REQUIRED_DOCS.get(claim_type, []) if d not in docs]
+    status = "DOCS_PENDING" if missing else "MANUAL_REVIEW"
+
+    notifications = ["ACK"] + (["DOCS_MISSING"] if missing else [])
+
+    claim = models.Claim(
+        claim_id=claim_id,
+        policy_no=policy.policy_no,
+        garage_id=garage.garage_id,
+        claim_type=claim_type,
+        incident_date=body.incident_date,
+        reported_at=body.reported_at,
+        description=body.description.strip(),
+        driver_had_valid_licence=body.declarations.driver_had_valid_licence,
+        alcohol_involved=body.declarations.alcohol_involved,
+        commercial_use=body.declarations.commercial_use,
+        cause=body.declarations.cause,
+        documents_submitted=json.dumps(docs),
+        status=status,
+        status_updated_at=body.reported_at,
+        reminders_sent=0,
+        last_reminder_at=None,
+        approved_amount_inr=None,
+        created_at=body.reported_at,
+    )
+    for line in body.estimate:
+        claim.estimate_items.append(models.EstimateItem(
+            item=line.item, part_type=line.part_type, amount_inr=line.amount_inr,
+        ))
+    claim.events.append(models.ClaimEvent(
+        event_type="CREATED", actor="customer", to_status=status, created_at=body.reported_at,
+    ))
+    for template in notifications:
+        claim.notifications.append(models.Notification(template=template, created_at=body.reported_at))
+
+    # Commit with collision handling: the generated-ID path is read-then-insert,
+    # so a concurrent request could claim the same CL-01xx. SQLite makes the
+    # second commit fail with IntegrityError — roll back and retry with a fresh
+    # ID. A caller-supplied ID that loses the same race is a duplicate -> 409.
+    # Nothing is written until commit succeeds, so a failure leaves no trace.
+    from sqlalchemy.exc import IntegrityError
+    for attempt in range(3):
+        try:
+            db.add(claim)
+            db.commit()
+            break
+        except IntegrityError:
+            db.rollback()
+            if body.claim_id:
+                raise HTTPException(status_code=409, detail=f"Claim {claim_id} already exists.")
+            if attempt == 2:
+                raise HTTPException(status_code=500, detail="Could not allocate a claim ID, please retry.")
+            claim.claim_id = _next_claim_id(db)
+
+    # Official contract response — exactly these fields.
+    return {
+        "claim_id": claim.claim_id,
+        "status": claim.status,
+        "flags": [],
+        "estimated_payable_inr": serializers.estimate_payable(claim),
+        "missing_documents": missing,
+        "notifications": notifications,
+    }
 
 
 @router.get("/claims")
