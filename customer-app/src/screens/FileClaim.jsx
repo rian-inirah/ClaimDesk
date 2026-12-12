@@ -151,7 +151,8 @@ export default function FileClaim() {
           .map((r) => ({ item: r.item.trim(), part_type: r.partType, amount_inr: Math.max(0, Math.round(Number(r.amount))) })),
       };
       const created = await createClaim(payload);
-      // Photos are uploaded after creation (M5 endpoint is mocked client-side).
+      // Photos upload to POST /api/claims/{id}/photos after claim creation;
+      // a failed upload never blocks the claim.
       for (const p of form.photos) {
         try {
           await uploadPhoto(created.claim_id, p.file);
@@ -993,6 +994,17 @@ function ReviewStep({ form, goTo, submitting, onBack, onSubmit }) {
             <WarnIcon size={16} className="banner-icon" /> You can still submit now
           </span>
           We'll mark your claim as "documents needed" for: {missingDocs.map(docLabelOf).join(", ")}.
+        </div>
+      ) : null}
+
+      {form.docsSubmitted.includes("REPAIR_ESTIMATE") && estimateTotal === 0 ? (
+        <div className="warn-banner">
+          <span className="warn-title">
+            <WarnIcon size={16} className="banner-icon" /> Check your repair estimate
+          </span>
+          You marked a repair estimate as submitted but added no estimate lines. If you have the garage's written
+          estimate, go back and add the main items — it helps us review faster. If you don't have an estimate yet,
+          untick "Repair estimate" in the documents step so we ask for it at the right time.
         </div>
       ) : null}
 

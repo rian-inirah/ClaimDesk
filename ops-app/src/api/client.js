@@ -39,13 +39,27 @@ export function claimPhotoUrl(photoId) {
   return `/api/photos/${encodeURIComponent(photoId)}`
 }
 
-// --- Mocked M4 endpoints (swap when backend ships them) -----------------
-import { mockUpdateClaimStatus, mockAddClaimNote } from './mockEndpoints.js'
-
-export async function updateClaimStatus(claim, payload) {
-  return mockUpdateClaimStatus(claim, payload)
+// PATCH /api/claims/{id}/status — body { status, note?, approved_amount_inr? }
+// Returns the full ops-view claim detail (including audit_trail).
+export async function updateClaimStatus(claimId, { status, note, approved_amount_inr } = {}) {
+  const body = { status }
+  if (note && note.trim()) body.note = note.trim()
+  if (approved_amount_inr !== undefined && approved_amount_inr !== null && approved_amount_inr !== '') {
+    body.approved_amount_inr = Math.trunc(Number(approved_amount_inr))
+  }
+  return request(`/api/claims/${encodeURIComponent(claimId)}/status`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
 }
 
-export async function addClaimNote(claim, payload) {
-  return mockAddClaimNote(claim, payload)
+// POST /api/claims/{id}/notes — body { note } (1..2000 chars).
+// Returns the created event object; NOTE_ADDED events appear only in the ops audit trail.
+export async function addClaimNote(claimId, note) {
+  return request(`/api/claims/${encodeURIComponent(claimId)}/notes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ note }),
+  })
 }

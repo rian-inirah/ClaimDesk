@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getClaim, photoUrl } from "../api/client";
 import { inr, humanDate, humanDateTime } from "../lib/format";
 import { statusInfo, journeyStages, CLAIM_TYPE_LABELS, EVENT_LINES } from "../lib/status";
@@ -25,6 +25,8 @@ export default function TrackClaim({ initialId = "" }) {
   const [loading, setLoading] = useState(Boolean(initialId));
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const initialIdRef = useRef(initialId);
+  initialIdRef.current = initialId;
 
   useEffect(() => {
     const id = initialId.trim();
@@ -54,6 +56,23 @@ export default function TrackClaim({ initialId = "" }) {
       cancelled = true;
     };
   }, [initialId, attempt]);
+
+  // Refresh once when the tab becomes visible again, so a claim updated in
+  // ops (or after a backend reset) never shows a stale status. One fetch per
+  // return-to-tab — no polling.
+  useEffect(() => {
+    function onVisible() {
+      if (document.visibilityState === "visible" && initialIdRef.current.trim()) {
+        setAttempt((a) => a + 1);
+      }
+    }
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, []);
 
   function lookup(e) {
     e.preventDefault();

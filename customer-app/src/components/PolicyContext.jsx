@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
 
 // Lightweight context that keeps the verified policy visible in the header
-// across wizard steps. Cleared on home navigation or explicit dismiss.
+// across wizard steps. Persists across navigation within the session until
+// the user explicitly dismisses it from the header chip.
 const PolicyContext = createContext(null);
 
 export function PolicyProvider({ children }) {
