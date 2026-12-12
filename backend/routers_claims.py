@@ -1,9 +1,10 @@
-"""M2 read APIs + M3 claim creation + M4 status updates & internal notes."""
+"""M2 read APIs + M3 claim creation + M4 status/notes + M5 photo upload."""
 import json
 import re
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import Response
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
@@ -21,6 +22,24 @@ OFFICIAL_STATUSES = {
     "FAST_TRACK_APPROVED", "APPROVED", "SETTLED", "REJECTED", "REJECT_RECOMMENDED",
     "AUTO_CLOSED",
 }
+
+# M5 photo rules: png/jpeg/webp only, ≤5 MB.
+MAX_PHOTO_BYTES = 5 * 1024 * 1024
+# Magic-byte signatures; webp is checked separately (RIFF....WEBP).
+PHOTO_MAGIC = {
+    "image/png": b"\x89PNG\r\n\x1a\n",
+    "image/jpeg": b"\xff\xd8\xff",
+}
+
+
+def _sniff_image_type(data: bytes) -> str | None:
+    """Detect the real image type from magic bytes; None if not a known image."""
+    for ctype, sig in PHOTO_MAGIC.items():
+        if data.startswith(sig):
+            return ctype
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 def _now() -> str:
@@ -311,3 +330,82 @@ def add_claim_note(claim_id: str, body: NoteCreateIn, db: Session = Depends(get_
     db.commit()
     db.refresh(event)
     return serializers._event_out(event)
+
+
+@router.post("/claims/{claim_id}/photos", status_code=201)
+def upload_claim_photo(claim_id: str, file: UploadFile | None = File(None), db: Session = Depends(get_db)):
+    """Upload a photo for a claim (M5) — multipart form field `file`.
+
+    Validation order (nothing is stored on any failure):
+    - unknown claim -> 404
+    - missing file part / empty filename -> 422
+    - zero-byte file -> 422; larger than 5 MB -> 413
+    - declared content type must be image/png | image/jpeg | image/webp -> else 415
+    - magic bytes must match the claimed type -> else 415 (spoofed header).
+      Filename extension is NOT validated: bytes win. A real JPEG named
+      photo.txt (declared image/jpeg) is accepted; a .txt claiming image/png
+      is rejected because its bytes are not PNG.
+    - Success: Photo BLOB row + PHOTO_UPLOADED event (actor=customer).
+    Returns 201 with photo metadata.
+    """
+    claim = _get_claim_or_404(db, claim_id)
+
+    if file is None or not file.filename:
+        raise HTTPException(status_code=422, detail="No file was uploaded. Send multipart/form-data with a 'file' part.")
+
+    data = file.file.read()
+    if len(data) == 0:
+        raise HTTPException(status_code=422, detail="The uploaded file is empty.")
+    if len(data) > MAX_PHOTO_BYTES:
+        raise HTTPException(status_code=413, detail="Photo is too large. Maximum size is 5 MB.")
+
+    declared = (file.content_type or "").split(";")[0].strip().lower()
+    if declared not in PHOTO_MAGIC and declared != "image/webp":
+        raise HTTPException(
+            status_code=415,
+            detail=f"Unsupported file type '{declared or 'unknown'}'. Allowed: image/png, image/jpeg, image/webp.",
+        )
+    sniffed = _sniff_image_type(data)
+    if sniffed != declared:
+        raise HTTPException(
+            status_code=415,
+            detail=f"File contents do not match the declared image type. Allowed: image/png, image/jpeg, image/webp.",
+        )
+
+    filename = file.filename.strip().rsplit("/", 1)[-1].rsplit("\\", 1)[-1] or "photo"
+    now = _now()
+    photo = models.Photo(
+        claim_id=claim.claim_id,
+        filename=filename,
+        content_type=declared,
+        size_bytes=len(data),
+        data=data,
+        uploaded_at=now,
+    )
+    claim.photos.append(photo)
+    claim.events.append(models.ClaimEvent(
+        event_type="PHOTO_UPLOADED", actor="customer", created_at=now,
+    ))
+    db.commit()
+    db.refresh(photo)
+    return {
+        "id": photo.id,
+        "filename": photo.filename,
+        "content_type": photo.content_type,
+        "size_bytes": photo.size_bytes,
+        "uploaded_at": photo.uploaded_at,
+    }
+
+
+@router.get("/photos/{photo_id}")
+def get_photo(photo_id: int, db: Session = Depends(get_db)):
+    """Return the stored image bytes (M5). Cache-Control: no-store so the ops
+    lightbox always gets a fresh copy after a re-upload."""
+    photo = db.get(models.Photo, photo_id)
+    if photo is None:
+        raise HTTPException(status_code=404, detail=f"Photo {photo_id} not found.")
+    return Response(
+        content=photo.data,
+        media_type=photo.content_type,
+        headers={"Cache-Control": "no-store"},
+    )
