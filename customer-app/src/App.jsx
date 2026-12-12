@@ -1,30 +1,43 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState } from "react";
+import Home from "./screens/Home";
+import FileClaim from "./screens/FileClaim";
+import TrackClaim from "./screens/TrackClaim";
+
+function useHash() {
+  const [hash, setHash] = useState(window.location.hash || "#/");
+  useEffect(() => {
+    const onChange = () => setHash(window.location.hash || "#/");
+    window.addEventListener("hashchange", onChange);
+    return () => window.removeEventListener("hashchange", onChange);
+  }, []);
+  return hash;
+}
 
 export default function App() {
-  const [health, setHealth] = useState(null)
-  const [error, setError] = useState(null)
+  const hash = useHash();
+  const route = hash.replace(/^#/, "") || "/";
 
-  useEffect(() => {
-    fetch('/api/health')
-      .then((r) => r.json())
-      .then(setHealth)
-      .catch((e) => setError(String(e)))
-  }, [])
+  let screen;
+  if (route.startsWith("/file")) {
+    screen = <FileClaim key="file" />;
+  } else if (route.startsWith("/track")) {
+    const id = decodeURIComponent(route.split("/")[2] || "");
+    screen = <TrackClaim key={route} initialId={id} />;
+  } else {
+    screen = <Home />;
+  }
 
   return (
-    <div style={{ fontFamily: 'system-ui, sans-serif', maxWidth: 560, margin: '80px auto', padding: '0 16px' }}>
-      <h1>ClaimDesk — Customer</h1>
-      <p>File and track your motor insurance claim.</p>
-      <p>
-        Backend: {error ? (
-          <span style={{ color: 'crimson' }}>unreachable ({error})</span>
-        ) : health ? (
-          <span style={{ color: 'green' }}>connected ✓ ({health.datasets.policies} policies, {health.datasets.garages} garages, {health.datasets.seed_claims} seed claims)</span>
-        ) : (
-          'checking…'
-        )}
-      </p>
-      <p style={{ color: '#888' }}>Claim filing arrives in the next milestone.</p>
+    <div className="app-shell">
+      <header className="app-header">
+        <a className="brand brand-link" href="#/">
+          ClaimDesk
+        </a>
+      </header>
+      <main className="app-main">{screen}</main>
+      <footer className="app-footer">
+        We're here to help. Your claim is handled by real people who care — every update shows up right here.
+      </footer>
     </div>
-  )
+  );
 }

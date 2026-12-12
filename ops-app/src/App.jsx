@@ -1,30 +1,71 @@
 import { useEffect, useState } from 'react'
+import { fetchHealth } from './api/client.js'
+import QueueScreen from './screens/QueueScreen.jsx'
+import ClaimDetailScreen from './screens/ClaimDetailScreen.jsx'
 
-export default function App() {
-  const [health, setHealth] = useState(null)
-  const [error, setError] = useState(null)
+function useHashRoute() {
+  const [hash, setHash] = useState(window.location.hash || '#/')
+  useEffect(() => {
+    function onChange() {
+      setHash(window.location.hash || '#/')
+    }
+    window.addEventListener('hashchange', onChange)
+    return () => window.removeEventListener('hashchange', onChange)
+  }, [])
+  return hash
+}
+
+function HealthIndicator() {
+  const [state, setState] = useState('checking') // checking | ok | down
 
   useEffect(() => {
-    fetch('/api/health')
-      .then((r) => r.json())
-      .then(setHealth)
-      .catch((e) => setError(String(e)))
+    let alive = true
+    const check = () =>
+      fetchHealth()
+        .then(() => alive && setState('ok'))
+        .catch(() => alive && setState('down'))
+    check()
+    const timer = setInterval(check, 30000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
   }, [])
 
   return (
-    <div style={{ fontFamily: 'system-ui, sans-serif', maxWidth: 560, margin: '80px auto', padding: '0 16px' }}>
-      <h1>ClaimDesk — Operations</h1>
-      <p>Claims queue and review desk.</p>
-      <p>
-        Backend: {error ? (
-          <span style={{ color: 'crimson' }}>unreachable ({error})</span>
-        ) : health ? (
-          <span style={{ color: 'green' }}>connected ✓ ({health.datasets.seed_claims} claims in queue once seeded)</span>
+    <span className="health">
+      <span
+        className={`health__dot ${state === 'ok' ? 'health__dot--ok' : state === 'down' ? 'health__dot--down' : ''}`}
+        aria-hidden="true"
+      />
+      {state === 'ok'
+        ? 'Backend connected'
+        : state === 'down'
+          ? 'Backend unreachable'
+          : 'Checking backend…'}
+    </span>
+  )
+}
+
+export default function App() {
+  const hash = useHashRoute()
+  const detailMatch = hash.match(/^#\/claims\/(.+)$/)
+
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <span className="topbar__brand">
+          ClaimDesk <span>· Operations</span>
+        </span>
+        <HealthIndicator />
+      </header>
+      <main className="page">
+        {detailMatch ? (
+          <ClaimDetailScreen key={detailMatch[1]} claimId={detailMatch[1]} />
         ) : (
-          'checking…'
+          <QueueScreen />
         )}
-      </p>
-      <p style={{ color: '#888' }}>The claims queue arrives in the next milestone.</p>
+      </main>
     </div>
   )
 }
