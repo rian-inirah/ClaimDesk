@@ -65,18 +65,18 @@ s, r = req("POST", "/api/claims", base_claim())
 check("create -> 200", s == 200, f"{s} {r}")
 check("contract fields exactly", set(r) == CONTRACT_FIELDS, str(set(r)))
 check("generated id CL-0117", r.get("claim_id") == "CL-0117", str(r.get("claim_id")))
-check("all docs -> MANUAL_REVIEW", r.get("status") == "MANUAL_REVIEW", str(r.get("status")))
+check("all docs -> R7 fast track (L2)", r.get("status") == "FAST_TRACK_APPROVED", str(r.get("status")))
 check("flags empty list", r.get("flags") == [])
-check("L1 payout = 12000-1000", r.get("estimated_payable_inr") == 11000, str(r.get("estimated_payable_inr")))
+check("L2 zero-dep payout = 12000-1000", r.get("estimated_payable_inr") == 11000, str(r.get("estimated_payable_inr")))
 check("missing docs empty", r.get("missing_documents") == [])
-check("notifications ACK only", r.get("notifications") == ["ACK"], str(r.get("notifications")))
+check("notifications ACK+APPROVED (R7)", r.get("notifications") == ["ACK", "APPROVED"], str(r.get("notifications")))
 
 s, d = req("GET", "/api/claims/CL-0117")
-check("persisted & retrievable", s == 200 and d.get("status") == "MANUAL_REVIEW")
+check("persisted & retrievable", s == 200 and d.get("status") == "FAST_TRACK_APPROVED")
 check("estimate stored (3 lines)", len(d.get("estimate", [])) == 3 and d.get("estimate_total_inr") == 12000)
 check("CREATED event recorded", any(e["event_type"] == "CREATED" and e["actor"] == "customer" for e in d.get("audit_trail", [])))
 check("notifications persisted", len(d.get("notifications", [])) == 0)  # detail endpoint doesn't expose; verified via ops queue
-s, q = req("GET", "/api/claims?status=MANUAL_REVIEW")
+s, q = req("GET", "/api/claims?status=FAST_TRACK_APPROVED")
 check("appears in ops queue", any(c["claim_id"] == "CL-0117" for c in q), str([c["claim_id"] for c in q])[:100])
 
 print("== missing documents (B1) ==")
@@ -127,17 +127,18 @@ check("sub-deductible floors at 0", r.get("estimated_payable_inr") == 0, str(r.g
 
 print("== case-insensitivity / normalisation ==")
 s, r = req("POST", "/api/claims", base_claim(claim_id="T-CASE", policy_no="mp-1001", garage_id="g-01",
+                                             incident_date="2026-09-15", reported_at="2026-09-15T18:30:00",
                                              documents_submitted=["rc", "Driving_Licence", "REPAIR_ESTIMATE", "photos"]))
 check("lowercase policy/garage accepted", s == 200, f"{s} {r}")
-check("docs normalised to upper", r.get("status") == "MANUAL_REVIEW", str(r.get("status")))
+check("docs normalised to upper (no DOCS_PENDING; R7 fast track)", r.get("status") == "FAST_TRACK_APPROVED", str(r.get("status")))
 
 print("== practice-checker contract smoke (real PC-1 shape) ==")
 req("POST", "/api/admin/reset")  # fresh state; earlier sections created PC-1 already
 pc1 = json.load(open(__import__("pathlib").Path(__file__).parent / "data" / "practice_claims.json", encoding="utf-8"))["claims"][0]
 s, r = req("POST", "/api/claims", pc1)
 check("PC-1 accepted", s == 200, f"{s} {r}")
-check("PC-1 status DOCS_PENDING=false->MANUAL_REVIEW", r.get("status") == "MANUAL_REVIEW", str(r.get("status")))
-check("PC-1 payout is raw-11000 at L1 (6750 is L2)", r.get("estimated_payable_inr") == 11000, str(r.get("estimated_payable_inr")))
+check("PC-1 R7 fast track (L2)", r.get("status") == "FAST_TRACK_APPROVED", str(r.get("status")))
+check("PC-1 payout = depreciated 6750 (L2 oracle)", r.get("estimated_payable_inr") == 6750, str(r.get("estimated_payable_inr")))
 
 print("== concurrency: parallel creations get unique IDs, no 500s ==")
 import threading

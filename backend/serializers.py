@@ -1,11 +1,15 @@
 """Serializers: DB rows → API dicts.
 
-`estimate_payable` lives here until M3/M4 introduce rules.py; at Level 1 it is
-the raw estimate total minus the ₹1,000 compulsory deductible, floored at 0,
-labelled "before depreciation" (depreciation itself is Level 2 — M-4/M-5).
+`estimate_payable` (Level 1 raw−deductible) is kept for backwards
+compatibility but detail responses no longer use it: `_payout` returns the
+persisted L2 triage value when present and otherwise computes the real L2
+payout on read via rules.estimate_payable_l2.
 """
 import json
 
+from sqlalchemy.orm import object_session
+
+import rules
 from models import Claim, ClaimEvent
 
 DEDUCTIBLE_INR = 1000
@@ -40,6 +44,50 @@ def estimate_payable(claim: Claim) -> int:
     """Level 1: raw total − deductible, floored at 0. Swap point for Level 2."""
     total = sum(e.amount_inr for e in claim.estimate_items)
     return max(0, total - DEDUCTIBLE_INR)
+
+
+def _payout(claim: Claim) -> int:
+    """Payout shown in detail views.
+
+    The persisted L2 triage value always wins when present (set by
+    POST /api/claims). Seed claims / pre-L2 rows have NULL, so the payout is
+    computed ON READ with the real rules engine — the same maths the intake
+    would have produced. The read path never writes: the computed value is
+    not stored back and no commit/flush happens here.
+    """
+    if claim.estimated_payable_inr is not None:
+        return claim.estimated_payable_inr
+
+    db = object_session(claim)
+    prior_claims: list[Claim] = []
+    if db is not None:
+        # Same-policy priors, excluding the claim under evaluation itself,
+        # deterministic order — identical to the POST /api/claims query.
+        prior_claims = (
+            db.query(Claim)
+            .filter(Claim.policy_no == claim.policy_no,
+                    Claim.claim_id != claim.claim_id)
+            .order_by(Claim.claim_id)
+            .all()
+        )
+    # Detached instance (no session): compute with no priors rather than fail.
+    return rules.estimate_payable_l2(
+        estimate_of(claim),
+        claim.policy,
+        claim.claim_type,
+        claim.incident_date,
+        prior_claims,
+    )
+
+
+def flags_of(claim: Claim) -> list[str]:
+    """Parsed B2 flag list (empty for NULL/blank rows)."""
+    if not claim.flags:
+        return []
+    try:
+        return json.loads(claim.flags)
+    except (TypeError, ValueError):
+        return []
 
 
 def _event_out(e: ClaimEvent) -> dict:
@@ -113,7 +161,7 @@ def claim_detail_customer(claim: Claim) -> dict:
         "garage_network": claim.garage.network,
         "estimate": estimate,
         "estimate_total_inr": sum(e.amount_inr for e in claim.estimate_items),
-        "estimated_payable_inr": estimate_payable(claim),
+        "estimated_payable_inr": _payout(claim),
         "approved_amount_inr": claim.approved_amount_inr,
         "photos": [
             {
@@ -147,5 +195,7 @@ def claim_detail_ops(claim: Claim) -> dict:
             "cause": claim.cause,
         },
         "audit_trail": [_event_out(e) for e in claim.events],
+        "flags": flags_of(claim),
+        "triage_reason": claim.triage_reason,
     })
     return base

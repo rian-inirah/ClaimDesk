@@ -59,6 +59,10 @@ class Claim(Base):
     reminders_sent: Mapped[int] = mapped_column(Integer, default=0)
     last_reminder_at: Mapped[str | None] = mapped_column(String(19), nullable=True)
     approved_amount_inr: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # L2 rules engine outputs (POST /api/claims triage). flags is a JSON array string.
+    flags: Mapped[str] = mapped_column(Text, default="[]")
+    triage_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    estimated_payable_inr: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[str] = mapped_column(String(19))
 
     policy: Mapped["Policy"] = relationship(back_populates="claims")

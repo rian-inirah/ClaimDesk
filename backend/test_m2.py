@@ -95,7 +95,11 @@ check("joined garage", r.get("garage_name") == "Silk Board Motors" and r.get("ga
 check("docs required (accident)", r.get("documents_required") == ["RC", "DRIVING_LICENCE", "REPAIR_ESTIMATE", "PHOTOS"])
 check("missing docs computed", r.get("missing_documents") == ["DRIVING_LICENCE", "REPAIR_ESTIMATE"], str(r.get("missing_documents")))
 check("estimate joined with total", r.get("estimate_total_inr") == 17500, str(r.get("estimate_total_inr")))
-check("L1 payable = total-1000", r.get("estimated_payable_inr") == 16500, str(r.get("estimated_payable_inr")))
+# L2 computed on read: MP-1010 has zero_dep_addon and no prior approved claims
+# in the 2026-06-18..2027-06-17 policy year, so zero-dep is active -> no
+# depreciation -> 12000+3000+2500-1000 = 16500 (coincides with L1 raw-1000).
+check("L2 on-read payable (zero-dep active) = total-1000 = 16500",
+      r.get("estimated_payable_inr") == 16500, str(r.get("estimated_payable_inr")))
 check("audit trail present", len(r.get("audit_trail", [])) >= 1)
 check("policy detail fields", {"vehicle_first_registration_date", "ncb_percent", "declarations"} <= set(r))
 

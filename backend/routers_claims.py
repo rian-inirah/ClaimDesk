@@ -9,6 +9,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 import models
+import rules
 import serializers
 from database import get_db
 from schemas import ClaimCreateIn, ClaimStatusUpdateIn, NoteCreateIn, PolicyVerifyRequest
@@ -147,10 +148,28 @@ def create_claim(body: ClaimCreateIn, db: Session = Depends(get_db)):
         claim_id = _next_claim_id(db)
 
     docs = sorted({d.strip().upper() for d in body.documents_submitted if d.strip()})
-    missing = [d for d in serializers.REQUIRED_DOCS.get(claim_type, []) if d not in docs]
-    status = "DOCS_PENDING" if missing else "MANUAL_REVIEW"
 
-    notifications = ["ACK"] + (["DOCS_MISSING"] if missing else [])
+    # L2 rules engine: triage (R1-R8), B2 flags, payout maths. prior_claims is
+    # every existing claim on this policy — the new claim is not among them
+    # (it is not inserted yet), so it can never count itself (M-5).
+    claim_dict = {
+        "claim_id": claim_id,
+        "claim_type": claim_type,
+        "incident_date": body.incident_date,
+        "reported_at": body.reported_at,
+        "driver_had_valid_licence": body.declarations.driver_had_valid_licence,
+        "alcohol_involved": body.declarations.alcohol_involved,
+        "commercial_use": body.declarations.commercial_use,
+        "cause": body.declarations.cause,
+        "documents_submitted": docs,
+        "estimate": [{"part_type": l.part_type, "amount_inr": l.amount_inr} for l in body.estimate],
+    }
+    prior_claims = db.query(models.Claim).filter(models.Claim.policy_no == policy.policy_no).all()
+    result = rules.triage(policy, claim_dict, garage.network, prior_claims)
+
+    status = result["status"]
+    missing = result["missing_documents"]
+    notifications = result["notifications"]
 
     claim = models.Claim(
         claim_id=claim_id,
@@ -170,6 +189,9 @@ def create_claim(body: ClaimCreateIn, db: Session = Depends(get_db)):
         reminders_sent=0,
         last_reminder_at=None,
         approved_amount_inr=None,
+        flags=json.dumps(result["flags"]),
+        triage_reason=result["reason"],
+        estimated_payable_inr=result["estimated_payable_inr"],
         created_at=body.reported_at,
     )
     for line in body.estimate:
@@ -201,12 +223,12 @@ def create_claim(body: ClaimCreateIn, db: Session = Depends(get_db)):
                 raise HTTPException(status_code=500, detail="Could not allocate a claim ID, please retry.")
             claim.claim_id = _next_claim_id(db)
 
-    # Official contract response — exactly these fields.
+    # Official contract response — exactly these fields (values now L2-computed).
     return {
         "claim_id": claim.claim_id,
         "status": claim.status,
-        "flags": [],
-        "estimated_payable_inr": serializers.estimate_payable(claim),
+        "flags": result["flags"],
+        "estimated_payable_inr": result["estimated_payable_inr"],
         "missing_documents": missing,
         "notifications": notifications,
     }
