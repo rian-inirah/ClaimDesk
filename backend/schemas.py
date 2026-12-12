@@ -1,0 +1,118 @@
+"""Pydantic request/response schemas (M2).
+
+Customer and ops serializers are deliberately separate functions:
+`claim_detail_ops` includes the audit trail; the customer serializer never does.
+"""
+import json
+from pydantic import BaseModel, Field
+
+
+class PolicyVerifyRequest(BaseModel):
+    policy_no: str = Field(min_length=1, max_length=20)
+    reg_no: str = Field(min_length=1, max_length=20)
+
+
+class PolicyCard(BaseModel):
+    """What the customer sees after verifying their policy."""
+    policy_no: str
+    holder_first_name: str
+    city: str
+    make_model: str
+    reg_no: str
+    idv_inr: int
+    start_date: str
+    end_date: str
+    zero_dep_addon: bool
+
+
+class GarageOut(BaseModel):
+    garage_id: str
+    name: str
+    city: str
+    network: bool
+
+
+class EstimateItemOut(BaseModel):
+    item: str
+    part_type: str
+    amount_inr: int
+
+
+class ClaimRow(BaseModel):
+    """One row in the ops claims queue."""
+    claim_id: str
+    policy_no: str
+    holder_first_name: str
+    reg_no: str
+    claim_type: str
+    incident_date: str
+    reported_at: str
+    status: str
+    documents_submitted: list[str]
+    documents_required: list[str]
+    missing_documents: list[str]
+    garage_name: str
+    garage_network: bool
+    approved_amount_inr: int | None = None
+
+
+class ClaimEventOut(BaseModel):
+    id: int
+    event_type: str
+    actor: str
+    from_status: str | None
+    to_status: str | None
+    note: str | None
+    created_at: str
+
+
+class ClaimPhotoMeta(BaseModel):
+    id: int
+    filename: str
+    content_type: str
+    size_bytes: int
+    uploaded_at: str
+
+
+class ClaimDetailCustomer(BaseModel):
+    """Customer tracking view — NO internal notes, NO ops audit detail."""
+    claim_id: str
+    policy_no: str
+    holder_first_name: str
+    make_model: str
+    reg_no: str
+    claim_type: str
+    incident_date: str
+    reported_at: str
+    status: str
+    status_updated_at: str
+    documents_submitted: list[str]
+    documents_required: list[str]
+    missing_documents: list[str]
+    garage_name: str
+    garage_city: str
+    garage_network: bool
+    estimate: list[EstimateItemOut]
+    estimate_total_inr: int
+    estimated_payable_inr: int  # raw total − 1000, floored at 0 ("before depreciation")
+    approved_amount_inr: int | None
+    photos: list[ClaimPhotoMeta]
+    timeline: list[ClaimEventOut]  # customer-safe events only
+
+
+class ClaimDetailOps(ClaimDetailCustomer):
+    """Ops view — everything the customer view has, plus the full audit trail
+    including internal ops notes."""
+    vehicle_first_registration_date: str
+    policy_start_date: str
+    policy_end_date: str
+    idv_inr: int
+    zero_dep_addon: bool
+    ncb_percent: int
+    declarations: dict[str, object]
+    audit_trail: list[ClaimEventOut]  # complete, including NOTE_ADDED by ops
+
+
+class CustomerSafeEventOut(ClaimEventOut):
+    """Event as the customer sees it."""
+    pass

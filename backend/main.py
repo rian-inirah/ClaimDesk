@@ -11,9 +11,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import models
 import seed as seeder
-from database import engine, get_db  # noqa: F401 (get_db used by routers in M2+)
+from database import engine, get_db  # noqa: F401 (get_db used by routers)
+from routers_claims import router as claims_router
 
-app = FastAPI(title="ClaimDesk API", version="0.2.0")
+app = FastAPI(title="ClaimDesk API", version="0.3.0")
 
 # Both frontends may talk to the API directly as well as through the vite proxy.
 app.add_middleware(
@@ -24,6 +25,8 @@ app.add_middleware(
 )
 
 DATA_DIR = Path(__file__).parent / "data"
+
+app.include_router(claims_router)
 
 
 @app.on_event("startup")
